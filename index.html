@@ -1,0 +1,523 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Simple Ledger PWA</title>
+    
+    <!-- PWA Manifest -->
+    <link rel="manifest" href="data:application/manifest+json,{
+        'name': 'Simple Ledger',
+        'short_name': 'Ledger',
+        'start_url': '.',
+        'display': 'standalone',
+        'background_color': '#ffffff',
+        'theme_color': '#4CAF50',
+        'icons': [{
+            'src': 'data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMTkyIiBoZWlnaHQ9IjE5MiIgdmlld0JveD0iMCAwIDE5MiAxOTIiIGZpbGw9Im5vbmUiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+CjxyZWN0IHdpZHRoPSIxOTIiIGhlaWdodD0iMTkyIiByeD0iMjQiIGZpbGw9IiM0Q0FGNTAiLz4KPHRleHQgeD0iOTYiIHk9IjExMCIgZm9udC1mYW1pbHk9IkFyaWFsLCBzYW5zLXNlcmlmIiBmb250LXNpemU9IjQ4IiBmaWxsPSJ3aGl0ZSIgdGV4dC1hbmNob3I9Im1pZGRsZSI+4piXPC90ZXh0Pgo8L3N2Zz4K',
+            'sizes': '192x192',
+            'type': 'image/svg+xml'
+        }]
+    }">
+    
+    <meta name="theme-color" content="#4CAF50">
+    
+    <!-- Firebase SDK -->
+    <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+    
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { 
+            font-family: system-ui, -apple-system, sans-serif; 
+            background: linear-gradient(135deg, #f5f7fa 0%, #c3cfe2 100%);
+            min-height: 100vh; padding: 1rem; 
+        }
+        .container { max-width: 600px; margin: 0 auto; }
+        h1 { text-align: center; color: #333; margin-bottom: 2rem; font-size: clamp(1.5rem, 5vw, 2.5rem); }
+        
+        .cloud-status {
+            position: fixed; top: 20px; right: 20px; width: 40px; height: 40px;
+            border-radius: 50%; display: flex; align-items: center; justify-content: center;
+            font-size: 1rem; z-index: 10000; cursor: default; box-shadow: 0 2px 10px rgba(0,0,0,0.2);
+        }
+        .cloud-synced { background: #4CAF50; color: white; }
+        .cloud-syncing { background: #FF9800; color: white; animation: pulse 1.5s infinite; }
+        .cloud-error { background: #f44336; color: white; }
+        @keyframes pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.1); } }
+        
+        .edit-form { 
+            background: white; border-radius: 12px; padding: 1.5rem; 
+            margin: 1rem 0; box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+            display: none;
+        }
+        .edit-form.active { display: block; }
+        .form-group { margin-bottom: 1rem; position: relative; }
+        label { display: block; margin-bottom: 0.5rem; font-weight: 600; color: #555; }
+        input, select { 
+            width: 100%; padding: 0.75rem; border: 2px solid #ddd; 
+            border-radius: 8px; font-size: 1rem; transition: border-color 0.3s;
+        }
+        input:focus, select:focus { outline: none; border-color: #4CAF50; }
+        input[type="datetime-local"] { font-family: monospace; }
+        .del-confirm { border-color: #f44336 !important; }
+        
+        .suggestions {
+            position: absolute; top: 100%; left: 0; right: 0;
+            background: white; border: 2px solid #4CAF50; border-top: none;
+            border-radius: 0 0 8px 8px; max-height: 200px; overflow-y: auto;
+            z-index: 1000; display: none; box-shadow: 0 8px 24px rgba(0,0,0,0.15);
+        }
+        .suggestion-item {
+            padding: 0.75rem; cursor: pointer; border-bottom: 1px solid #eee;
+            transition: background 0.2s;
+        }
+        .suggestion-item:hover, .suggestion-item.selected { background: #4CAF50; color: white; }
+        .suggestion-item:last-child { border-bottom: none; }
+        
+        button { 
+            background: #4CAF50; color: white; border: none; 
+            padding: 1rem 2rem; border-radius: 8px; font-size: 1rem; 
+            cursor: pointer; width: 100%; margin-bottom: 1rem;
+        }
+        button:hover { background: #45a049; }
+        .type-paid { background: #f44336; }
+        .type-paid:hover { background: #da190b; }
+        .save-edit, .cancel-edit, .delete-btn { display: inline-block; width: 31%; margin: 0 1% 1rem 1%; }
+        .cancel-edit { background: #757575; }
+        .cancel-edit:hover { background: #616161; }
+        .delete-btn { background: #f44336; width: 33%; }
+        .delete-btn:hover { background: #d32f2f; }
+        .del-confirmed { background: #d32f2f !important; }
+        
+        .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 2rem 0; }
+        .stat-card { 
+            background: white; padding: 1.5rem; border-radius: 12px; 
+            text-align: center; box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+        }
+        .stat-number { font-size: 2rem; font-weight: bold; color: #4CAF50; }
+        
+        .transactions { background: white; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 12px rgba(0,0,0,0.1); margin-top: 1rem; }
+        .trans-header { background: #4CAF50; color: white; padding: 1rem; font-weight: 600; }
+        .trans-item { 
+            display: flex; align-items: center; padding: 1rem; border-bottom: 1px solid #eee; 
+            position: relative; cursor: pointer; transition: background 0.2s;
+        }
+        .trans-item:hover { background: #f8f9fa; }
+        .trans-item:last-child { border-bottom: none; }
+        .trans-date { flex: 1; font-size: 0.9rem; color: #666; }
+        .trans-name { flex: 1.5; font-weight: 500; padding-right: 10px; }
+        .trans-payment { flex: 1; font-size: 0.85rem; color: #555; padding-right: 10px; }
+        .trans-amount { flex: 1; text-align: right; font-weight: bold; }
+        .received { color: #4CAF50; }
+        .paid { color: #f44336; }
+        
+        .pencil-icon {
+            width: 28px; height: 28px; background: #2196F3; 
+            border-radius: 50%; display: flex; align-items: center; justify-content: center;
+            font-size: 14px; color: white; cursor: pointer; flex-shrink: 0;
+            transition: all 0.2s; box-shadow: 0 2px 6px rgba(33,150,243,0.3);
+            margin-left: 8px;
+        }
+        .pencil-icon:hover { background: #1976D2; transform: scale(1.1); }
+        .pencil-icon.disabled { 
+            background: #ccc; cursor: not-allowed; transform: none; 
+            box-shadow: 0 1px 3px rgba(0,0,0,0.2);
+        }
+        .pencil-icon.disabled:hover { background: #ccc; transform: none; }
+        .edit-count { 
+            font-size: 10px; position: absolute; top: -5px; right: -5px; 
+            background: #f44336; color: white; border-radius: 50%; width: 16px; height: 16px;
+            display: flex; align-items: center; justify-content: center;
+        }
+        
+        .empty { text-align: center; padding: 2rem; color: #888; }
+        
+        @media (max-width: 480px) { 
+            .trans-item { flex-direction: column; gap: 0.5rem; text-align: left; align-items: flex-start; }
+            .trans-amount { text-align: left; }
+            .stats { grid-template-columns: 1fr; }
+            .cloud-status { top: 15px; right: 15px; width: 35px; height: 35px; font-size: 0.9rem; }
+            .pencil-icon { width: 32px; height: 32px; font-size: 16px; }
+            .save-edit, .cancel-edit, .delete-btn { display: block; width: 100%; margin: 0.25rem 0; }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>💰 Simple Ledger</h1>
+        
+        <div class="cloud-status cloud-synced" id="cloudStatus">☁️</div>
+        
+        <div class="stats">
+            <div class="stat-card">
+                <div class="stat-number" id="totalReceived">₹0</div>
+                <div>Total Received</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-number" id="totalPaid">₹0</div>
+                <div>Total Paid</div>
+            </div>
+        </div>
+
+        <!-- Edit Form -->
+        <div class="edit-form" id="editForm">
+            <h3>Edit Transaction</h3>
+            <div class="form-group">
+                <label>Type</label>
+                <select id="editType">
+                    <option value="received">Received (+)</option>
+                    <option value="paid">Paid (-)</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <label>Amount (₹)</label>
+                <input type="number" id="editAmount" min="0" step="0.01">
+            </div>
+            <div class="form-group">
+                <label>Recipient</label>
+                <input type="text" id="editRecipient" autocomplete="off">
+                <div class="suggestions" id="editSuggestions"></div>
+            </div>
+            <div class="form-group">
+                <label>Payment Type</label>
+                <select id="editPaymentType">
+                    <option value="Cash">Cash</option>
+                    <option value="Online">Online</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <label>Date & Time</label>
+                <input type="datetime-local" id="editDateTime">
+            </div>
+            <div class="form-group" id="deleteConfirmSection" style="display: none;">
+                <label>Type "DEL" to confirm deletion</label>
+                <input type="text" id="deleteConfirmInput" class="del-confirm" placeholder="DEL" maxlength="3">
+            </div>
+            <button class="save-edit" onclick="saveEdit()">💾 Save</button>
+            <button class="cancel-edit" onclick="cancelEdit()">❌ Cancel</button>
+            <button class="delete-btn" id="deleteBtn" onclick="toggleDeleteConfirm()">🗑️ Delete</button>
+        </div>
+
+        <!-- Add Form WITH NEW FIELDS -->
+        <div class="form-group">
+            <label>Type</label>
+            <select id="type">
+                <option value="received">Received (+)</option>
+                <option value="paid">Paid (-)</option>
+            </select>
+        </div>
+        <div class="form-group">
+            <label>Amount (₹)</label>
+            <input type="number" id="amount" placeholder="1000" min="0" step="0.01">
+        </div>
+        <div class="form-group">
+            <label>Recipient</label>
+            <input type="text" id="recipient" placeholder="Click to see suggestions" autocomplete="off">
+            <div class="suggestions" id="suggestions"></div>
+        </div>
+        <div class="form-group">
+            <label>Payment Type</label>
+            <select id="paymentType">
+                <option value="Cash">Cash</option>
+                <option value="Online">Online</option>
+            </select>
+        </div>
+        <div class="form-group">
+            <label>Date & Time</label>
+            <input type="datetime-local" id="dateTime">
+        </div>
+        <button onclick="addTransaction()">➕ Add Transaction</button>
+
+        <div class="transactions">
+            <div class="trans-header">📋 Recent Transactions</div>
+            <div id="transactionList"></div>
+        </div>
+    </div>
+
+    <script>
+        const firebaseConfig = {
+            apiKey: "AIzaSyAWV78s0KMFCCSy8VTDf8P8Vjz1MYzoSfQ",
+            authDomain: "ledger-for-home.firebaseapp.com",
+            projectId: "ledger-for-home",
+            storageBucket: "ledger-for-home.firebasestorage.app",
+            messagingSenderId: "729078134966",
+            appId: "1:729078134966:web:9fdbd6d47f787b53c1ce17"
+        };
+
+        firebase.initializeApp(firebaseConfig);
+        const db = firebase.firestore();
+        let userId = 'ledger_user_' + Math.random().toString(36).substr(2, 9);
+        let transactions = JSON.parse(localStorage.getItem('ledgerTransactions')) || [];
+        let editingId = null;
+        let deleteConfirmMode = false;
+
+        // Set default datetime for new form
+        function setDefaultDateTime() {
+            const now = new Date();
+            const year = now.getFullYear();
+            const month = String(now.getMonth() + 1).padStart(2, '0');
+            const day = String(now.getDate()).padStart(2, '0');
+            const hours = String(now.getHours()).padStart(2, '0');
+            const minutes = String(now.getMinutes()).padStart(2, '0');
+            document.getElementById('dateTime').value = `${year}-${month}-${day}T${hours}:${minutes}`;
+        }
+
+        // Migrate old transactions + set defaults
+        transactions.forEach(t => {
+            if (t.editCount === undefined) t.editCount = 0;
+            if (t.paymentType === undefined) t.paymentType = 'Cash';
+            if (t.fullDateTime === undefined) t.fullDateTime = new Date().toISOString();
+        });
+        localStorage.setItem('ledgerTransactions', JSON.stringify(transactions));
+        setDefaultDateTime();
+
+        function updateCloudStatus(status) {
+            const el = document.getElementById('cloudStatus');
+            el.className = `cloud-status cloud-${status}`;
+            el.innerHTML = status === 'synced' ? '☁️' : status === 'syncing' ? '⏳' : '⚠️';
+        }
+
+        async function syncToCloud() {
+            updateCloudStatus('syncing');
+            try {
+                await db.collection('ledgers').doc(userId).set({
+                    transactions: transactions,
+                    lastSync: firebase.firestore.FieldValue.serverTimestamp(),
+                    device: navigator.userAgent.slice(0, 50)
+                });
+                updateCloudStatus('synced');
+            } catch (error) {
+                console.error('Cloud sync failed:', error);
+                updateCloudStatus('error');
+            }
+        }
+
+        async function loadFromCloud() {
+            try {
+                const doc = await db.collection('ledgers').doc(userId).get();
+                if (doc.exists && doc.data().transactions) {
+                    transactions = doc.data().transactions.map(t => ({
+                        ...t, 
+                        editCount: t.editCount || 0,
+                        paymentType: t.paymentType || 'Cash',
+                        fullDateTime: t.fullDateTime || new Date().toISOString()
+                    }));
+                    localStorage.setItem('ledgerTransactions', JSON.stringify(transactions));
+                }
+            } catch (error) {
+                console.error('Cloud load failed:', error);
+            }
+        }
+
+        function toggleDeleteConfirm() {
+            if (deleteConfirmMode) {
+                const confirmInput = document.getElementById('deleteConfirmInput').value.trim().toUpperCase();
+                if (confirmInput === 'DEL') {
+                    deleteTransaction();
+                } else {
+                    alert('Type "DEL" exactly to confirm deletion');
+                }
+            } else {
+                deleteConfirmMode = true;
+                document.getElementById('deleteConfirmSection').style.display = 'block';
+                document.getElementById('deleteBtn').textContent = '✅ Confirm DEL';
+                document.getElementById('deleteBtn').classList.add('del-confirmed');
+                document.getElementById('deleteConfirmInput').focus();
+            }
+        }
+
+        function deleteTransaction() {
+            transactions = transactions.filter(t => t.id !== editingId);
+            localStorage.setItem('ledgerTransactions', JSON.stringify(transactions));
+            render();
+            syncToCloud();
+            cancelEdit();
+        }
+
+        function startEdit(id) {
+            const trans = transactions.find(t => t.id === id);
+            if (!trans || trans.editCount >= 3) return;
+            
+            editingId = id;
+            deleteConfirmMode = false;
+            document.getElementById('editType').value = trans.type;
+            document.getElementById('editAmount').value = trans.amount;
+            document.getElementById('editRecipient').value = trans.recipient;
+            document.getElementById('editPaymentType').value = trans.paymentType;
+            document.getElementById('editDateTime').value = trans.fullDateTime.slice(0, 16);
+            document.getElementById('editForm').classList.add('active');
+            document.getElementById('deleteConfirmSection').style.display = 'none';
+            document.getElementById('deleteBtn').textContent = '🗑️ Delete';
+            document.getElementById('deleteBtn').classList.remove('del-confirmed');
+            document.getElementById('editForm').scrollIntoView({ behavior: 'smooth' });
+        }
+
+        function saveEdit() {
+            if (deleteConfirmMode) return;
+            
+            if (!editingId) return;
+            
+            const trans = transactions.find(t => t.id === editingId);
+            if (!trans || trans.editCount >= 3) return;
+            
+            const newAmount = parseFloat(document.getElementById('editAmount').value);
+            const newRecipient = document.getElementById('editRecipient').value.trim();
+            const newPaymentType = document.getElementById('editPaymentType').value;
+            const newDateTime = document.getElementById('editDateTime').value;
+            
+            if (!newAmount || newAmount <= 0 || !newRecipient || !newDateTime) {
+                alert('Please fill all fields correctly');
+                return;
+            }
+            
+            trans.type = document.getElementById('editType').value;
+            trans.amount = newAmount;
+            trans.recipient = newRecipient;
+            trans.paymentType = newPaymentType;
+            trans.fullDateTime = newDateTime;
+            trans.date = new Date(newDateTime).toLocaleDateString('en-IN');
+            trans.editCount = (trans.editCount || 0) + 1;
+            
+            localStorage.setItem('ledgerTransactions', JSON.stringify(transactions));
+            render();
+            syncToCloud();
+            cancelEdit();
+        }
+
+        function cancelEdit() {
+            editingId = null;
+            deleteConfirmMode = false;
+            document.getElementById('editForm').classList.remove('active');
+            document.getElementById('deleteConfirmSection').style.display = 'none';
+            document.getElementById('deleteBtn').textContent = '🗑️ Delete';
+            document.getElementById('deleteBtn').classList.remove('del-confirmed');
+        }
+
+        async function addTransaction() {
+            const type = document.getElementById('type').value;
+            const amount = parseFloat(document.getElementById('amount').value);
+            const recipient = document.getElementById('recipient').value.trim();
+            const paymentType = document.getElementById('paymentType').value;
+            const dateTime = document.getElementById('dateTime').value;
+
+            if (!amount || amount <= 0 || !recipient || !dateTime) {
+                alert('Please fill all fields correctly');
+                return;
+            }
+
+            const transaction = {
+                id: Date.now(),
+                type, amount, recipient, paymentType, 
+                fullDateTime: dateTime,
+                date: new Date(dateTime).toLocaleDateString('en-IN'),
+                editCount: 0
+            };
+
+            transactions.unshift(transaction);
+            localStorage.setItem('ledgerTransactions', JSON.stringify(transactions));
+            render();
+            await syncToCloud();
+            
+            document.getElementById('amount').value = '';
+            document.getElementById('recipient').value = '';
+            document.getElementById('paymentType').value = 'Cash';
+            setDefaultDateTime();
+            document.getElementById('suggestions').style.display = 'none';
+        }
+
+        function getUniqueRecipients() {
+            return Array.from(new Set(transactions.map(t => t.recipient)));
+        }
+
+        function showSuggestions(input, suggestionsEl) {
+            const value = input.value.toLowerCase().trim();
+            if (value.length < 1) {
+                suggestionsEl.style.display = 'none';
+                return;
+            }
+            const matches = getUniqueRecipients()
+                .filter(name => name.toLowerCase().includes(value))
+                .slice(0, 5);
+            if (matches.length === 0) {
+                suggestionsEl.style.display = 'none';
+                return;
+            }
+            suggestionsEl.innerHTML = matches.map(name => 
+                `<div class="suggestion-item" onclick="selectRecipient('${name.replace(/'/g, "\\'")}')">${name}</div>`
+            ).join('');
+            suggestionsEl.style.display = 'block';
+        }
+
+        function selectRecipient(name) {
+            const activeInput = document.activeElement;
+            if (activeInput.id === 'editRecipient') {
+                document.getElementById('editRecipient').value = name;
+                document.getElementById('editSuggestions').style.display = 'none';
+            } else {
+                document.getElementById('recipient').value = name;
+                document.getElementById('suggestions').style.display = 'none';
+            }
+        }
+
+        function render() {
+            updateStats();
+            const list = document.getElementById('transactionList');
+            if (transactions.length === 0) {
+                list.innerHTML = '<div class="empty">No transactions yet. Add one above!</div>';
+                return;
+            }
+            
+            list.innerHTML = transactions.map(t => `
+                <div class="trans-item">
+                    <div class="trans-date">${t.date}</div>
+                    <div class="trans-name">${t.recipient}</div>
+                    <div class="trans-payment">${t.paymentType}</div>
+                    <div class="trans-amount ${t.type}">${t.type === 'received' ? '+' : '-' }₹${t.amount.toLocaleString()}</div>
+                    ${t.editCount < 3 ? 
+                        `<div class="pencil-icon" onclick="event.stopPropagation(); startEdit(${t.id})" title="Edit (${3-t.editCount} left)">✏️
+                            ${t.editCount > 0 ? `<div class="edit-count">${t.editCount}</div>` : ''}
+                        </div>` : 
+                        `<div class="pencil-icon disabled" title="Max 3 edits reached">🔒</div>`
+                    }
+                </div>
+            `).join('');
+        }
+
+        function updateStats() {
+            const received = transactions.filter(t => t.type === 'received').reduce((sum, t) => sum + t.amount, 0);
+            const paid = transactions.filter(t => t.type === 'paid').reduce((sum, t) => sum + t.amount, 0);
+            document.getElementById('totalReceived').textContent = `₹${received.toLocaleString()}`;
+            document.getElementById('totalPaid').textContent = `₹${paid.toLocaleString()}`;
+        }
+
+        // Event listeners
+        document.getElementById('recipient').addEventListener('input', (e) => showSuggestions(e.target, document.getElementById('suggestions')));
+        document.getElementById('recipient').addEventListener('focus', (e) => {
+            if (e.target.value.trim()) showSuggestions(e.target, document.getElementById('suggestions'));
+        });
+        document.getElementById('recipient').addEventListener('blur', () => {
+            setTimeout(() => document.getElementById('suggestions').style.display = 'none', 200);
+        });
+
+        document.getElementById('editRecipient').addEventListener('input', (e) => showSuggestions(e.target, document.getElementById('editSuggestions')));
+        document.getElementById('editRecipient').addEventListener('focus', (e) => {
+            if (e.target.value.trim()) showSuggestions(e.target, document.getElementById('editSuggestions'));
+        });
+        document.getElementById('editRecipient').addEventListener('blur', () => {
+            setTimeout(() => document.getElementById('editSuggestions').style.display = 'none', 200);
+        });
+
+        // PWA Service Worker
+        if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.register('data:text/javascript;base64,' + btoa(`
+                self.addEventListener('install', e => { self.skipWaiting(); });
+                self.addEventListener('activate', e => { e.waitUntil(self.clients.claim()); });
+                self.addEventListener('fetch', e => { e.respondWith(fetch(e.request)); });
+            `));
+        }
+
+        loadFromCloud().then(render);
+    </script>
+</body>
+</html>
